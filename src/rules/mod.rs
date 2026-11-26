@@ -1137,7 +1137,7 @@ impl<'a, 'i, T: ToCss> ToCss for CssRuleList<'i, T> {
 
       // If this is an invisible nested declarations rule, and not the last rule in the block, add a semicolon.
       if dest.minify
-        && !should_compile!(dest.targets.current, Nesting)
+        && (dest.context().is_none() || !should_compile!(dest.targets.current, Nesting))
         && matches!(rule, CssRule::NestedDeclarations(_))
         && i != self.0.len() - 1
       {

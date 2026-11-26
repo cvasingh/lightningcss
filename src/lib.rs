@@ -30576,6 +30576,24 @@ mod tests {
   }
 
   #[test]
+  fn test_scoped_declarations() {
+    minify_test("@scope (.section) { color: blue; }", "@scope(.section){color:#00f}");
+
+    let source = "@scope (.section) { color: blue; .child { color: red; } color: green !important; }";
+    let expected = "@scope(.section){color:#00f;.child{color:red}color:green!important}";
+    minify_test(source, expected);
+    minify_test_with_options_and_browsers(
+      source,
+      expected,
+      ParserOptions::default(),
+      Some(Browsers {
+        chrome: Some(119 << 16),
+        ..Browsers::default()
+      }),
+    );
+  }
+
+  #[test]
   fn test_at_scope() {
     minify_test(
       r#"

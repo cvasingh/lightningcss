@@ -189,6 +189,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> TopLevelRuleParser<'a, 'i, 
       rules: &mut self.rules,
       is_in_style_rule: false,
       allow_declarations: false,
+      is_scope_rule: false,
     }
   }
 }
@@ -467,6 +468,7 @@ pub struct NestedRuleParser<'a, 'i, T: crate::traits::AtRuleParser<'i>> {
   rules: &'a mut CssRuleList<'i, T::AtRule>,
   is_in_style_rule: bool,
   allow_declarations: bool,
+  is_scope_rule: bool,
 }
 
 impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> NestedRuleParser<'a, 'i, T> {
@@ -474,6 +476,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> NestedRuleParser<'a, 'i, T>
     &mut self,
     input: &mut Parser<'i, 't>,
     is_style_rule: bool,
+    is_scope_rule: bool,
   ) -> Result<(DeclarationBlock<'i>, CssRuleList<'i, T::AtRule>), ParseError<'i, ParserError<'i>>> {
     let mut rules = CssRuleList(vec![]);
     let mut nested_parser = NestedRuleParser {
@@ -484,6 +487,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> NestedRuleParser<'a, 'i, T>
       rules: &mut rules,
       is_in_style_rule: self.is_in_style_rule || is_style_rule,
       allow_declarations: self.allow_declarations || self.is_in_style_rule || is_style_rule,
+      is_scope_rule,
     };
 
     let parse_declarations = nested_parser.parse_declarations();
@@ -530,6 +534,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> NestedRuleParser<'a, 'i, T>
   fn parse_style_block<'t>(
     &mut self,
     input: &mut Parser<'i, 't>,
+    is_scope_rule: bool,
   ) -> Result<CssRuleList<'i, T::AtRule>, ParseError<'i, ParserError<'i>>> {
     let loc = input.current_source_location();
     let loc = Location {
@@ -538,9 +543,9 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> NestedRuleParser<'a, 'i, T>
       column: loc.column,
     };
 
-    // Declarations can be immediately within @media and @supports blocks that are nested within a parent style rule.
+    // Group rules nested in a style rule and @scope blocks can contain declarations.
     // These are wrapped in an (invisible) NestedDeclarationsRule.
-    let (declarations, mut rules) = self.parse_nested(input, false)?;
+    let (declarations, mut rules) = self.parse_nested(input, false, is_scope_rule)?;
 
     if declarations.len() > 0 {
       rules.0.insert(
@@ -835,17 +840,17 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Ok(())
       }
       AtRulePrelude::Media(query) => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::Media(MediaRule { query, rules, loc }));
         Ok(())
       }
       AtRulePrelude::Supports(condition) => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::Supports(SupportsRule { condition, rules, loc }));
         Ok(())
       }
       AtRulePrelude::Container(name, condition) => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::Container(ContainerRule {
           name,
           condition,
@@ -855,7 +860,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Ok(())
       }
       AtRulePrelude::Scope(scope_start, scope_end) => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, true)?;
         self.rules.0.push(CssRule::Scope(ScopeRule {
           scope_start,
           scope_end,
@@ -891,7 +896,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Ok(())
       }
       AtRulePrelude::MozDocument => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::MozDocument(MozDocumentRule { rules, loc }));
         Ok(())
       }
@@ -904,7 +909,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
           return Err(input.new_error(BasicParseErrorKind::AtRuleBodyInvalid));
         };
 
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::LayerBlock(LayerBlockRule { name, rules, loc }));
         Ok(())
       }
@@ -928,7 +933,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Err(input.new_unexpected_token_error(Token::CurlyBracketBlock))
       }
       AtRulePrelude::StartingStyle => {
-        let rules = self.parse_style_block(input)?;
+        let rules = self.parse_style_block(input, false)?;
         self.rules.0.push(CssRule::StartingStyle(StartingStyleRule { rules, loc }));
         Ok(())
       }
@@ -940,7 +945,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> AtRuleParser<'i> for Nested
         Ok(())
       }
       AtRulePrelude::Nest(selectors) => {
-        let (declarations, rules) = self.parse_nested(input, true)?;
+        let (declarations, rules) = self.parse_nested(input, true, false)?;
         self.rules.0.push(CssRule::Nesting(NestingRule {
           style: StyleRule {
             selectors,
@@ -1019,7 +1024,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> QualifiedRuleParser<'i> for
     input: &mut Parser<'i, 't>,
   ) -> Result<(), ParseError<'i, Self::Error>> {
     let loc = self.loc(start);
-    let (declarations, rules) = self.parse_nested(input, true)?;
+    let (declarations, rules) = self.parse_nested(input, true, false)?;
     self.rules.0.push(CssRule::Style(StyleRule {
       selectors,
       vendor_prefix: VendorPrefix::empty(),
@@ -1087,7 +1092,7 @@ impl<'a, 'b, 'i, T: crate::traits::AtRuleParser<'i>> RuleBodyItemParser<'i, (), 
   }
 
   fn parse_declarations(&self) -> bool {
-    self.allow_declarations
+    self.allow_declarations || self.is_scope_rule
   }
 }
 
@@ -1165,9 +1170,10 @@ pub fn parse_rule_list<'a, 'i, 't, T: crate::traits::AtRuleParser<'i>>(
     rules: &mut CssRuleList(Vec::new()),
     is_in_style_rule: false,
     allow_declarations: false,
+    is_scope_rule: false,
   };
 
-  let (_, rules) = parser.parse_nested(input, false)?;
+  let (_, rules) = parser.parse_nested(input, false, false)?;
   Ok(rules)
 }
 
@@ -1185,9 +1191,10 @@ pub fn parse_style_block<'a, 'i, 't, T: crate::traits::AtRuleParser<'i>>(
     rules: &mut CssRuleList(Vec::new()),
     is_in_style_rule: is_nested,
     allow_declarations: true,
+    is_scope_rule: false,
   };
 
-  parser.parse_style_block(input)
+  parser.parse_style_block(input, false)
 }
 
 #[inline]
